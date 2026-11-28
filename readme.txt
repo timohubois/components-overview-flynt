@@ -81,7 +81,8 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/components
 == Changelog ==
 
 = 2.3.3 =
-* Escape post-type labels in component filters and validate the plugin’s items-per-page Screen Options setting without affecting other screens.
+* Escape post-type labels in the admin lists, including filters loaded through the REST API.
+* Validate new items-per-page saves in the plugin's Screen Options without changing existing saved values or other screens.
 
 = 2.3.2 =
 * Fix a PHP 8.6 deprecation when registering the component overview REST routes.
