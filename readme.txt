@@ -3,7 +3,7 @@ Contributors: timohubois
 Tags: flynt, components
 Requires at least: 6.7
 Tested up to: 7.1
-Stable tag: 2.3.3
+Stable tag: 2.3.4
 Requires PHP: 8.3
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -79,6 +79,11 @@ The plugin does not delete components or modify post content.
 Report issues or contribute on [GitHub](https://github.com/timohubois/components-overview-flynt/).
 
 == Changelog ==
+
+= 2.3.4 =
+* Rebuild uncached component lists and post-type filter counts faster by scanning saved layouts in batches.
+* Match saved layout names exactly and use the label for the selected post type when registrations differ.
+* Find component labels regardless of letter case, including accented characters.
 
 = 2.3.3 =
 * Escape post-type labels in the admin lists, including filters loaded through the REST API.
