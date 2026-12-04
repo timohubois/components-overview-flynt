@@ -81,26 +81,60 @@ $assert(
     'The screen-option callback ignores mismatched option names.'
 );
 
+$renderModules = static function (): string {
+    ob_start();
+    wp_script_modules()->print_import_map();
+    wp_script_modules()->print_enqueued_script_modules();
+    return ob_get_clean();
+};
+$findScript = static function (string $html, string $id): ?WP_HTML_Tag_Processor {
+    $tag = new WP_HTML_Tag_Processor($html);
+    while ($tag->next_tag('SCRIPT')) {
+        if ($tag->get_attribute('id') === $id) {
+            return $tag;
+        }
+    }
+    return null;
+};
+$moduleId = 'components-overview-flynt-js-module';
 AdminMenu::enqueueAssets('edit.php');
 $assert(
     !wp_style_is('components-overview-flynt', 'enqueued')
+    && !wp_script_is('components-overview-flynt', 'registered')
+    && $findScript($renderModules(), $moduleId) === null
     && !has_filter('script_module_data_components-overview-flynt'),
     'Plugin assets and module configuration are not added to unrelated admin screens.'
 );
 AdminMenu::enqueueAssets('toplevel_page_' . AdminMenu::MENU_SLUG);
+$modules = $renderModules();
+$moduleTag = $findScript($modules, $moduleId);
+$importMapTag = $findScript($modules, 'wp-importmap');
+$imports = json_decode($importMapTag?->get_modifiable_text() ?? '', true)['imports'] ?? [];
+$pluginDir = dirname(FLYNT_COMPONENTS_OVERVIEW_PLUGIN_FILE);
+$modulePath = '/assets/admin.js?ver=' . filemtime("$pluginDir/assets/admin.js");
+$assert(
+    $moduleTag?->get_attribute('type') === 'module'
+    && str_ends_with((string) $moduleTag->get_attribute('src'), $modulePath)
+    && $importMapTag?->get_attribute('type') === 'importmap'
+    && !empty($imports['@wordpress/a11y'])
+    && !wp_script_is('components-overview-flynt', 'registered'),
+    'WordPress prints the versioned admin module and maps its accessibility dependency without a classic script.'
+);
+$stylesheet = wp_styles()->query('components-overview-flynt');
 $assert(
     wp_style_is('components-overview-flynt', 'enqueued')
-    && !wp_script_is('components-overview-flynt', 'registered'),
-    'The plugin enqueues its stylesheet without registering a classic admin script.'
+    && $stylesheet !== false
+    && str_ends_with($stylesheet->src, '/assets/admin.css')
+    && $stylesheet->ver === (string) filemtime("$pluginDir/assets/admin.css"),
+    'The overview enqueues its stylesheet with its file modification time as the version.'
 );
-$moduleConfig = apply_filters('script_module_data_components-overview-flynt', []);
 ob_start();
 wp_script_modules()->print_script_module_data();
-$moduleData = ob_get_clean();
+$configTag = $findScript(ob_get_clean(), 'wp-script-module-data-components-overview-flynt');
+$moduleConfig = json_decode($configTag?->get_modifiable_text() ?? '', true);
 $assert(
-    str_contains($moduleData, 'wp-script-module-data-components-overview-flynt')
-    && str_contains($moduleData, 'application/json')
-    && $moduleConfig['endpoint'] === rest_url(RestApi::REST_NAMESPACE . '/table')
+    $configTag?->get_attribute('type') === 'application/json'
+    && ($moduleConfig['endpoint'] ?? null) === rest_url(RestApi::REST_NAMESPACE . '/table')
     && wp_verify_nonce($moduleConfig['nonce'], 'wp_rest')
     && $moduleConfig['locale'] === determine_locale()
     && $moduleConfig['language'] === apply_filters('wpml_current_language', null),

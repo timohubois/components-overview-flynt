@@ -56,6 +56,13 @@ jobs:
       run: |
         mkdir -p "${RUNNER_TEMP}/components-overview-flynt"
         rsync -a --exclude-from=.distignore ./ "${RUNNER_TEMP}/components-overview-flynt/"
+    - name: Verify the package contains source assets and no vendor directory
+      working-directory: ${{ runner.temp }}/components-overview-flynt
+      run: |
+        test ! -e vendor
+        test -s assets/admin.css
+        test -s assets/admin.js
+        node --input-type=module --check < assets/admin.js
     - uses: wordpress/plugin-check-action@v1
       with:
         build-dir: ${{ runner.temp }}/components-overview-flynt
