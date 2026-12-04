@@ -48,14 +48,14 @@ final class RenderAdminPage
 
     public static function postsWithLayout(string $layoutName): void
     {
+        $table = new ListTablePostsWithLayout($layoutName);
         // Resolve the heading from field definitions, without rebuilding the entire used-layout index.
-        $layout = self::registeredLayout($layoutName);
+        $layout = self::registeredLayout($layoutName, $table->getPostTypeFilter() ?: 'any');
         if ($layout === null) {
             self::layoutNotFound();
             return;
         }
 
-        $table = new ListTablePostsWithLayout($layoutName);
         $table->prepare_items();
         // Preserve the unavailable-layout check when search or post-type filtering returns no rows.
         if (!$table->has_items()) {
@@ -63,7 +63,8 @@ final class RenderAdminPage
                 $layoutName,
                 FlexibleContentLayouts::getInstance()->getFieldGroupLayouts(),
                 'any',
-                null
+                null,
+                existsOnly: true
             );
             if ($count === 0) {
                 self::layoutNotFound();
@@ -245,7 +246,7 @@ final class RenderAdminPage
         <?php
     }
 
-    private static function registeredLayout(string $name): ?array
+    private static function registeredLayout(string $name, string $postType = 'any'): ?array
     {
         $matches = [];
         foreach (FlexibleContentLayouts::getInstance()->getFieldGroupLayouts() as $group => $layouts) {
@@ -267,14 +268,17 @@ final class RenderAdminPage
         if (count(array_unique($labels)) === 1) {
             return end($matches);
         }
-        // With conflicting labels, mirror the overview's last used definition, not the last registration.
-        $match = null;
-        foreach ($matches as $group => $layout) {
-            if ((new PostsWithLayout())->getCount($name, [$group => [$layout]], 'any', null) > 0) {
-                $match = $layout;
+        // Match the overview's last used label for this post type, falling back to All.
+        $posts = new PostsWithLayout();
+        $matches = array_reverse($matches, true);
+        foreach ($postType === 'any' ? ['any'] : [$postType, 'any'] as $scope) {
+            foreach ($matches as $group => $layout) {
+                if ($posts->getCount($name, [$group => [$layout]], $scope, null, existsOnly: true) > 0) {
+                    return $layout;
+                }
             }
         }
-        return $match;
+        return null;
     }
 
     private static function viewContextFields(): void

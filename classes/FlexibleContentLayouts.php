@@ -6,8 +6,8 @@ defined('ABSPATH') || exit;
 
 final class FlexibleContentLayouts
 {
-    private array $postTypesWithLayouts = [];
-    private array $fieldGroups = [];
+    private ?array $postTypesWithLayouts = null;
+    private ?array $fieldGroups = null;
     private array $postTypeLayouts = [];
     private ?string $cacheGeneration = null;
     private static ?FlexibleContentLayouts $instance = null;
@@ -15,27 +15,14 @@ final class FlexibleContentLayouts
     public const TRANSIENT_BASE_NAME = 'flynt_components_overview_flexibleContentLayouts_';
     public const TRANSIENT_EXPIRATION = WEEK_IN_SECONDS;
 
-    public static function init(): void
-    {
-        self::getInstance();
-    }
-
     public static function getInstance(): FlexibleContentLayouts
     {
-        if (!self::$instance instanceof FlexibleContentLayouts) {
-            self::$instance = new self();
-        }
-
-        return self::$instance;
+        return self::$instance ??= new self();
     }
 
     public function getPostTypesWithLayouts(): array
     {
-        if ([] === $this->postTypesWithLayouts) {
-            $this->registerPostTypesFromACFFieldGroups();
-        }
-
-        return $this->postTypesWithLayouts;
+        return $this->postTypesWithLayouts ??= $this->findPostTypes();
     }
 
     public function getCachedLayoutsFromPostType(string $postType = 'any'): ?array
@@ -50,7 +37,6 @@ final class FlexibleContentLayouts
 
     private function loadLayouts(string $postType, bool $rebuild): ?array
     {
-        $postsWithLayout = new PostsWithLayout();
         if ($this->cacheGeneration === null) {
             $generationKey = self::TRANSIENT_BASE_NAME . '.generation';
             $generation = get_transient($generationKey);
@@ -64,15 +50,18 @@ final class FlexibleContentLayouts
             $this->cacheGeneration = $generation;
         }
 
-        // Use WordPress's filtered query and UI locale, without a language-plugin dependency.
+        global $wpdb;
+        $postsWithLayout = new PostsWithLayout();
+        $postSql = $postsWithLayout->getVisiblePostSql($postType);
+        // Use the same filtered SQL for the cache key and the usage scan.
         $context = md5(serialize([
-            $postsWithLayout->getQueryContext($postType),
+            $postSql === null ? null : $wpdb->remove_placeholder_escape($postSql),
             determine_locale(),
             $this->cacheGeneration,
         ]));
         $transientKey = self::TRANSIENT_BASE_NAME . $postType . '.' . $context;
 
-        if (array_key_exists($transientKey, $this->postTypeLayouts)) {
+        if (isset($this->postTypeLayouts[$transientKey])) {
             return $this->postTypeLayouts[$transientKey];
         }
         $postTypeLayouts = get_transient($transientKey);
@@ -86,113 +75,96 @@ final class FlexibleContentLayouts
         }
 
         $fieldGroupsLayouts = $this->getFieldGroupLayouts();
+        $usage = $postsWithLayout->getUsedLayouts($fieldGroupsLayouts, $postSql);
         $postTypeLayouts = [];
         foreach ($fieldGroupsLayouts as $fieldGroup => $layouts) {
             foreach ($layouts as $layout) {
-                // Pass single field group as array
-                $count = $postsWithLayout->getCount($layout['name'], [$fieldGroup => $layouts], $postType, null);
-
-                if ($count > 0) {
-                    $postTypeLayouts[$layout['name']] = $layout;
+                $name = $layout['name'];
+                // Preserve registration order and precedence for duplicate names. If a custom query
+                // filter makes the batch SQL unusable, let WordPress run the individual lookups.
+                $used = $usage === null
+                    ? $postsWithLayout->getCount(
+                        $name,
+                        [$fieldGroup => [$layout]],
+                        $postType,
+                        null,
+                        existsOnly: true
+                    ) > 0
+                    : isset($usage[$fieldGroup][$name]);
+                if ($used) {
+                    $postTypeLayouts[$name] = $layout;
                 }
             }
         }
 
-        set_transient($transientKey, $postTypeLayouts, self::TRANSIENT_EXPIRATION);
-        $this->postTypeLayouts[$transientKey] = $postTypeLayouts;
-
-        return $postTypeLayouts;
+        if ($usage !== null) {
+            set_transient($transientKey, $postTypeLayouts, self::TRANSIENT_EXPIRATION);
+        }
+        return $this->postTypeLayouts[$transientKey] = $postTypeLayouts;
     }
 
     public function getFieldGroupLayouts(): array
     {
-        if ([] === $this->fieldGroups) {
-            $this->registerFieldGroups();
-        }
-
-        return $this->fieldGroups;
+        return $this->fieldGroups ??= $this->findFieldGroupLayouts();
     }
 
-    public function getLayouts(?string $postType = 'any', ?int $perPage = 0, ?int $pageNumber = 0): array
-    {
-        $layouts = $this->getLayoutsFromPostType($postType ?? 'any');
-
-        if ($perPage > 0 && $pageNumber > 0) {
-            $offset = ($pageNumber - 1) * $perPage;
-            return array_slice($layouts, $offset, $perPage);
-        }
-
-        return $layouts;
-    }
-
-    public function getLayoutsCount(?string $postType = 'any'): int
-    {
-        return count($this->getLayouts($postType));
-    }
-
-    private function registerPostTypesFromAcfFieldGroups(): void
+    private function findPostTypes(): array
     {
         $postTypes = [];
         $acfFieldGroups = acf_get_field_groups();
         $allPostTypes = get_post_types(['public' => true], 'names');
 
         foreach ($acfFieldGroups as $fieldGroup) {
-            if (!isset($fieldGroup['location'])) {
-                continue;
-            }
             foreach ($allPostTypes as $postType) {
-                if ($this->fieldGroupAppliesToPostType($fieldGroup['location'], $postType)) {
-                    $postTypes[] = $postType;
+                if ($this->fieldGroupAppliesToPostType($fieldGroup['location'] ?? [], $postType)) {
+                    $postTypes[$postType] = $postType;
                 }
             }
         }
-        $this->postTypesWithLayouts = array_unique($postTypes) ?: [];
+        return array_values($postTypes);
     }
 
     private function fieldGroupAppliesToPostType(array $location, string $postType): bool
     {
         foreach ($location as $group) { // OR between groups
-            $groupMatch = true;
             foreach ($group as $rule) { // AND within group
-                if ($rule['param'] === 'post_type') {
-                    if ($rule['operator'] === '==') {
-                        if ($postType !== $rule['value']) {
-                            $groupMatch = false;
-                            break;
-                        }
-                    } elseif ($rule['operator'] === '!=') {
-                        if ($postType === $rule['value']) {
-                            $groupMatch = false;
-                            break;
-                        }
-                    }
+                if ($rule['param'] !== 'post_type') {
+                    continue;
+                }
+                $mismatch = match ($rule['operator']) {
+                    '==' => $postType !== $rule['value'],
+                    '!=' => $postType === $rule['value'],
+                    default => false,
+                };
+                if ($mismatch) {
+                    continue 2;
                 }
             }
-            if ($groupMatch) {
-                return true;
-            }
+            return true;
         }
         return false;
     }
 
-    private function registerFieldGroups(): void
+    private function findFieldGroupLayouts(): array
     {
-        $fieldGroups = acf_get_field_groups();
-
-        foreach ($fieldGroups as $fieldGroup) {
+        $groups = [];
+        foreach (acf_get_field_groups() as $fieldGroup) {
             if (!isset($fieldGroup['name'])) {
                 continue;
             }
 
-            $fields = acf_get_fields($fieldGroup['key']);
-            foreach ($fields as $field) {
-                if ($field['type'] === 'flexible_content') {
-                    foreach ($field['layouts'] as $layout) {
-                        $this->fieldGroups[$fieldGroup['name']][] = $layout;
+            foreach (acf_get_fields($fieldGroup['key']) ?: [] as $field) {
+                if ($field['type'] !== 'flexible_content') {
+                    continue;
+                }
+                foreach ($field['layouts'] ?? [] as $layout) {
+                    if (isset($layout['name']) && is_string($layout['name']) && $layout['name'] !== '') {
+                        $groups[$fieldGroup['name']][] = $layout;
                     }
                 }
             }
         }
+        return $groups;
     }
 
     public function deleteTransients(): void
@@ -202,13 +174,7 @@ final class FlexibleContentLayouts
         $this->cacheGeneration = null;
         $this->postTypeLayouts = [];
 
-        // Also remove the legacy, context-free entries.
-        $postTypes = $this->getPostTypesWithLayouts();
-
-        foreach ($postTypes as $postType) {
-            delete_transient(self::TRANSIENT_BASE_NAME . $postType);
-        }
-
-        delete_transient(self::TRANSIENT_BASE_NAME . 'any');
+        $this->postTypesWithLayouts = null;
+        $this->fieldGroups = null;
     }
 }

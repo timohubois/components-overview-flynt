@@ -17,6 +17,7 @@ final class ListTableLayouts extends WP_List_Table
     private string $orderby;
     private string $order;
     private bool $loading = false;
+    private ?array $viewCounts = null;
 
     // phpcs:disable WordPress.Security.NonceVerification.Recommended -- checkViewNonce() verifies this request.
     public function __construct()
@@ -67,63 +68,49 @@ final class ListTableLayouts extends WP_List_Table
 
     public function hasCachedViews(): bool
     {
-        $catalog = FlexibleContentLayouts::getInstance();
-        foreach (array_merge(['any'], $catalog->getPostTypesWithLayouts()) as $postType) {
-            if ($catalog->getCachedLayoutsFromPostType($postType) === null) {
-                return false;
-            }
+        return $this->getViewCounts(true) !== null;
+    }
+
+    private function getViewCounts(bool $cachedOnly = false): ?array
+    {
+        if ($this->viewCounts !== null) {
+            return $this->viewCounts;
         }
-        return true;
+
+        $catalog = FlexibleContentLayouts::getInstance();
+        $counts = [];
+        foreach (array_merge(['any'], $catalog->getPostTypesWithLayouts()) as $postType) {
+            $layouts = $cachedOnly
+                ? $catalog->getCachedLayoutsFromPostType($postType)
+                : $catalog->getLayoutsFromPostType($postType);
+            if ($layouts === null) {
+                return null;
+            }
+            $counts[$postType] = count($layouts);
+        }
+        return $this->viewCounts = $counts;
     }
 
     // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps -- Required WP_List_Table override.
     public function get_views()
     {
-        $flexibleContentLayouts = FlexibleContentLayouts::getInstance();
-        $currentPostType = $this->postTypeFilter ?: 'any';
-        $isSearch = $this->search !== '';
-
-        $views['any'] = sprintf(
-            '<a href="%s"%s>%s <span class="count">(%d)</span></a>',
-            esc_url(AdminMenu::getViewUrl()),
-            $currentPostType === 'any' && !$isSearch ? ' class="current"' : '',
-            __('All', 'components-overview-flynt'),
-            $flexibleContentLayouts->getLayoutsCount()
+        return AdminMenu::getPostTypeViews(
+            $this->getViewCounts(),
+            $this->postTypeFilter ?: 'any',
+            $this->search !== ''
         );
-
-        $postTypesWithLayouts = $flexibleContentLayouts->getPostTypesWithLayouts();
-        foreach ($postTypesWithLayouts as $postType) {
-            $postTypeObject = get_post_type_object($postType);
-            $count = $flexibleContentLayouts->getLayoutsCount($postType);
-
-            if ($count === 0) {
-                continue;
-            }
-
-            $views[$postType] = sprintf(
-                '<a href="%s"%s>%s <span class="count">(%d)</span></a>',
-                esc_url(AdminMenu::getViewUrl(['postType' => $postType])),
-                $currentPostType === $postType ? ' class="current"' : '',
-                esc_html($postTypeObject->labels->name ?? $postType),
-                $count
-            );
-        }
-
-        return $views;
     }
 
     // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps -- Required WP_List_Table override.
     public function column_default($item, $column_name)
     {
-        $args = ['layoutName' => $item['name']];
-        $currentPostType = $this->postTypeFilter ?: 'any';
-        if ($currentPostType !== 'any') {
-            $args['postType'] = $currentPostType;
-        }
-        $href = AdminMenu::getViewUrl($args);
-
         switch ($column_name) {
             case 'layout':
+                $args = ['layoutName' => $item['name']];
+                if ($this->postTypeFilter !== '' && $this->postTypeFilter !== 'any') {
+                    $args['postType'] = $this->postTypeFilter;
+                }
+                $href = AdminMenu::getViewUrl($args);
                 $actions = [
                     'view' => sprintf(
                         '<a href="%s">%s</a>',
@@ -198,11 +185,10 @@ final class ListTableLayouts extends WP_List_Table
     // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps -- Required WP_List_Table override.
     public function get_columns()
     {
-        $columns = [
+        return [
             'layout' => __('Component', 'components-overview-flynt'),
             'name' => __('Internal name', 'components-overview-flynt'),
         ];
-        return $columns;
     }
 
     // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps -- Required WP_List_Table override.
@@ -222,30 +208,25 @@ final class ListTableLayouts extends WP_List_Table
         // A cache miss must not start expensive usage queries during the initial page request.
         $allLayouts = $cachedOnly
             ? $catalog->getCachedLayoutsFromPostType($currentPostType)
-            : $catalog->getLayouts($currentPostType);
+            : $catalog->getLayoutsFromPostType($currentPostType);
         $this->loading = $allLayouts === null;
         if ($this->loading) {
             return;
         }
         $perPage = $this->get_items_per_page('components_overview_posts_per_page');
 
-        // Search filtering - do this BEFORE pagination
-        $search = strtolower($this->search);
-        if ($search !== '') {
-            $allLayouts = array_filter($allLayouts, static function (array $item) use ($search): bool {
-                // Check both 'label' and 'name' fields for search, with fallback
-                $label = $item['label'] ?? $item['name'] ?? '';
-                $name = $item['name'] ?? '';
-
-                return str_contains(strtolower($label), $search) ||
-                       str_contains(strtolower($name), $search);
+        if ($this->search !== '') {
+            $pattern = '/' . preg_quote($this->search, '/') . '/iu';
+            $allLayouts = array_filter($allLayouts, static function (array $item) use ($pattern): bool {
+                $label = wp_specialchars_decode(wp_strip_all_tags($item['label'] ?? $item['name']), ENT_QUOTES);
+                return preg_match($pattern, $label) === 1 || preg_match($pattern, $item['name']) === 1;
             });
         }
 
         if ($this->orderby === 'layout') {
             $order = $this->order;
             usort($allLayouts, static function (array $a, array $b) use ($order): int {
-                $comparison = ($a['label'] ?? '') <=> ($b['label'] ?? '');
+                $comparison = ($a['label'] ?? $a['name']) <=> ($b['label'] ?? $b['name']);
                 return $order === 'asc' ? $comparison : -$comparison;
             });
         }

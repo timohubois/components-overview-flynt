@@ -19,7 +19,7 @@ final class ListTablePostsWithLayout extends WP_List_Table
 {
     private string $layoutName;
     private string $postTypeFilter;
-    private ?string $search;
+    private string $search;
     private string $orderby;
     private string $order;
     private ?WP_Posts_List_Table $dateRenderer = null;
@@ -48,7 +48,7 @@ final class ListTablePostsWithLayout extends WP_List_Table
 
         $this->search = isset($_GET['s']) && is_string($_GET['s'])
             ? sanitize_text_field(wp_unslash($_GET['s']))
-            : null;
+            : '';
 
         $orderby = isset($_GET['orderby']) && is_string($_GET['orderby'])
             ? sanitize_text_field(wp_unslash($_GET['orderby']))
@@ -69,7 +69,7 @@ final class ListTablePostsWithLayout extends WP_List_Table
 
     public function getSearchQuery(): string
     {
-        return $this->search ?? '';
+        return $this->search;
     }
 
     // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps -- Required WP_List_Table override.
@@ -80,45 +80,20 @@ final class ListTablePostsWithLayout extends WP_List_Table
             return [];
         }
 
-        $currentPostType = $this->postTypeFilter ?: 'any';
-        $isSearch = $this->getSearchQuery() !== '';
-        $search = $this->search;
-
-        $flexibleContentLayouts = FlexibleContentLayouts::getInstance();
-        $fieldGroups = $flexibleContentLayouts->getFieldGroupLayouts();
-        $postsWithLayout = new PostsWithLayout();
-
-        $count = $postsWithLayout->getCount($layoutName, $fieldGroups, 'any', $search);
-        $href = AdminMenu::getViewUrl(['layoutName' => $layoutName]);
-
-        $views['any'] = sprintf(
-            '<a href="%s"%s>%s <span class="count">(%d)</span></a>',
-            esc_url($href),
-            $currentPostType === 'any' && !$isSearch ? ' class="current"' : '',
-            __('All', 'components-overview-flynt'),
-            $count
-        );
-
-        $postTypesWithLayouts = $flexibleContentLayouts->getPostTypesWithLayouts();
-        foreach ($postTypesWithLayouts as $postType) {
-            $postTypeObject = get_post_type_object($postType);
-            $count = $postsWithLayout->getCount($layoutName, $fieldGroups, $postType, $search);
-            if ($count === 0) {
-                continue;
-            }
-
-            $href = AdminMenu::getViewUrl(['layoutName' => $layoutName, 'postType' => $postType]);
-
-            $views[$postType] = sprintf(
-                '<a href="%s"%s>%s <span class="count">(%d)</span></a>',
-                esc_url($href),
-                $currentPostType === $postType ? ' class="current"' : '',
-                esc_html($postTypeObject->labels->name),
-                $count
-            );
+        $catalog = FlexibleContentLayouts::getInstance();
+        $fieldGroups = $catalog->getFieldGroupLayouts();
+        $posts = new PostsWithLayout();
+        $counts = [];
+        foreach (array_merge(['any'], $catalog->getPostTypesWithLayouts()) as $postType) {
+            $counts[$postType] = $posts->getCount($layoutName, $fieldGroups, $postType, $this->search);
         }
 
-        return $views;
+        return AdminMenu::getPostTypeViews(
+            $counts,
+            $this->postTypeFilter ?: 'any',
+            $this->search !== '',
+            ['layoutName' => $layoutName]
+        );
     }
 
     // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps -- Required WP_List_Table override.
@@ -155,7 +130,7 @@ final class ListTablePostsWithLayout extends WP_List_Table
                 return;
             case 'post_type':
                 $postTypeObject = get_post_type_object($item->post_type);
-                return esc_html($postTypeObject->labels->name);
+                return esc_html($postTypeObject->labels->name ?? $item->post_type);
             case 'post_date':
                 $this->dateRenderer ??= new WP_Posts_List_Table();
                 return $this->dateRenderer->column_date($item);
@@ -236,17 +211,18 @@ final class ListTablePostsWithLayout extends WP_List_Table
                 $this->postTypeFilter ?: 'any',
                 $this->search
             );
-            $pageNumber = min($pageNumber, max(1, (int) ceil($count / $perPage)));
-            $wpQuery = $postsWithLayout->get(
-                $this->layoutName,
-                $fieldGroups,
-                $this->postTypeFilter ?: 'any',
-                $perPage,
-                $pageNumber,
-                $this->orderby,
-                $this->order,
-                $this->getSearchQuery()
-            );
+            if ($count > 0) {
+                $wpQuery = $postsWithLayout->get(
+                    $this->layoutName,
+                    $fieldGroups,
+                    $this->postTypeFilter ?: 'any',
+                    $perPage,
+                    min($pageNumber, (int) ceil($count / $perPage)),
+                    $this->orderby,
+                    $this->order,
+                    $this->search
+                );
+            }
         }
 
         $this->items = $wpQuery->posts ?? [];

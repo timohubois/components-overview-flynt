@@ -33,6 +33,29 @@ final class AdminMenu
         );
     }
 
+    public static function getPostTypeViews(array $counts, string $current, bool $isSearch, array $args = []): array
+    {
+        $views = [];
+        foreach ($counts as $postType => $count) {
+            $isAll = $postType === 'any';
+            if (!$isAll && $count === 0) {
+                continue;
+            }
+
+            $label = $isAll
+                ? __('All', 'components-overview-flynt')
+                : (get_post_type_object($postType)->labels->name ?? $postType);
+            $views[$postType] = sprintf(
+                '<a href="%s"%s>%s <span class="count">(%d)</span></a>',
+                esc_url(self::getViewUrl($isAll ? $args : $args + ['postType' => $postType])),
+                $current === $postType && !($isAll && $isSearch) ? ' class="current"' : '',
+                esc_html($label),
+                $count
+            );
+        }
+        return $views;
+    }
+
     public static function getViewContext(): array
     {
         $context = [];
