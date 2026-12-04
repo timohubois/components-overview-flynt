@@ -21,7 +21,7 @@ Composer is not required to run the plugin.
 
 Use the post-type filters and search to find a layout, then open it to see matching posts. After changing layouts or content, use **Refresh components** if the overview is out of date. The overview reads registered ACF flexible content layouts and saved post data; layout lists are cached for up to one week.
 
-When the component list is not cached, it loads after the page opens. Post-type filters may also take a moment to appear.
+When the component list is not cached, it loads after the page opens. The plugin scans relevant ACF metadata in batches for the selected post type and language, rather than querying separately for each layout. Post-type filters may also take a moment to appear.
 
 Loading requires JavaScript and access to the WordPress REST API. If it fails, reload the page. If the view has expired, reopen the plugin from the admin menu.
 
@@ -49,7 +49,7 @@ With the plugin, Flynt and ACF active in a **disposable local** WordPress instal
 wp --path=/path/to/disposable-wordpress eval-file tests/rest-api.php
 ```
 
-The checks create and remove temporary pages and a subscriber, and invalidate the layout cache. They cover cold and cached overview rendering without initial usage queries, server-rendered matching posts, separately loaded filter links and counts, hidden zero-count post types, duplicate layout labels, registered field-group ownership, admin post-status visibility, pagination, permissions, nonces and request-context cleanup.
+The checks create and remove temporary content and a subscriber, and invalidate the layout cache. They cover cold and cached overview rendering, batched lookups, search, separate cache entries for filtered views, field-group ownership, duplicate names and labels, admin post-status visibility, pagination, permissions, nonces and request-context cleanup.
 
 ## License
 

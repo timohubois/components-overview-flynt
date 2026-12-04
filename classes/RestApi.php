@@ -187,7 +187,7 @@ final class RestApi
         $previousRequest = $_REQUEST;
         // Preserve the raw server value for restoration, not for use as input or output.
         // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Scoped server-state snapshot only.
-        $previousUri = $_SERVER['REQUEST_URI'] ?? '';
+        $previousUri = $_SERVER['REQUEST_URI'] ?? null;
         $previousScreen = $GLOBALS['current_screen'] ?? null;
         $async = static fn(): bool => true;
         $bufferLevel = ob_get_level();
@@ -216,13 +216,24 @@ final class RestApi
                 ob_end_clean();
             }
             remove_filter('wp_doing_ajax', $async);
-            if ($previousLanguage !== null) {
-                do_action('wpml_switch_language', $previousLanguage);
+            try {
+                if ($previousLanguage !== null) {
+                    do_action('wpml_switch_language', $previousLanguage);
+                }
+            } finally {
+                $_GET = $previousGet;
+                $_REQUEST = $previousRequest;
+                if ($previousUri === null) {
+                    unset($_SERVER['REQUEST_URI']);
+                } else {
+                    $_SERVER['REQUEST_URI'] = $previousUri;
+                }
+                if ($previousScreen === null) {
+                    unset($GLOBALS['current_screen']);
+                } else {
+                    $GLOBALS['current_screen'] = $previousScreen;
+                }
             }
-            $_GET = $previousGet;
-            $_REQUEST = $previousRequest;
-            $_SERVER['REQUEST_URI'] = $previousUri;
-            $GLOBALS['current_screen'] = $previousScreen;
         }
 
         $response = new WP_REST_Response(['html' => $html]);

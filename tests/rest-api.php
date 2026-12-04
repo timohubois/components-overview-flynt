@@ -119,12 +119,11 @@ acf_add_local_field_group([
         'name' => 'cofAsyncTestComponents',
         'label' => 'Components',
         'type' => 'flexible_content',
-        'layouts' => [[
-            'key' => 'layout_cof_async_test',
-            'name' => 'cofAsyncTestLayout',
-            'label' => 'Async fixture layout',
-            'sub_fields' => [],
-        ]],
+        'layouts' => [
+            ['key' => 'layout_cof_async_test', 'name' => 'cofAsyncTestLayout', 'label' => 'Async fixture layout'],
+            ['key' => 'layout_cof_async_draft', 'name' => 'cofAsyncDraft', 'label' => 'Überblick &amp; Grafik'],
+            ['key' => 'layout_cof_async_case', 'name' => 'cofAsyncCase', 'label' => 'Case-sensitive layout'],
+        ],
     ]],
     'location' => [
         [['param' => 'post_type', 'operator' => '==', 'value' => 'page']],
@@ -158,7 +157,11 @@ try {
             throw new RuntimeException($postId->get_error_message());
         }
         $postIds[] = $postId;
-        update_post_meta($postId, 'cofAsyncTestComponents', ['cofAsyncTestLayout']);
+        $names = ['cofAsyncTestLayout', 'cofAsyncTestLayout', 'cofAsynccase'];
+        if ($status === 'draft') {
+            $names[] = 'cofAsyncDraft';
+        }
+        update_post_meta($postId, 'cofAsyncTestComponents', $names);
     }
     $catalog->deleteTransients();
 
@@ -290,7 +293,50 @@ try {
     $previousGet = $_GET;
     $previousRequest = $_REQUEST;
     $previousScreen = $GLOBALS['current_screen'] ?? null;
-    $response = $dispatch($view + ['s' => 'Async fixture layout']);
+    $fixtureQueryCount = 0;
+    $countFixtureQuery = static function (string $sql) use (&$fixtureQueryCount): string {
+        if (str_starts_with(ltrim($sql), 'SELECT') && str_contains($sql, "'cofAsyncTestComponents'")) {
+            ++$fixtureQueryCount;
+        }
+        return $sql;
+    };
+    add_filter('query', $countFixtureQuery);
+    try {
+        $response = $dispatch($view + ['s' => 'Async fixture layout']);
+        $draft = $dispatch($view + ['s' => 'überblick & grafik']);
+    } finally {
+        remove_filter('query', $countFixtureQuery);
+    }
+    $assert($fixtureQueryCount === 1, 'A cold scope scans its layout metadata once and a warm scope does not rescan.');
+    $assert(
+        $draft->get_status() === 200 && str_contains($draft->get_data()['html'] ?? '', 'cofAsyncDraft'),
+        'A layout saved only in a draft is searchable by its visible Unicode label.'
+    );
+    $assert(
+        !str_contains($dispatch($view + ['s' => 'Case-sensitive layout'])->get_data()['html'] ?? '', 'cofAsyncCase')
+        && $postsWithLayout->getCount('cofAsyncCase', $catalog->getFieldGroupLayouts(), 'page', null) === 0,
+        'A differently cased stored name cannot count as a registered layout.'
+    );
+    $detailCounts = $dispatch($view + ['layoutName' => 'cofAsyncTestLayout'], 'views')->get_data()['html'] ?? '';
+    $assert(
+        preg_match('/postType=page[^>]*>[^<]+<span class="count">\(3\)<\/span>/', $detailCounts) === 1,
+        'Repeating a layout in one field does not count the post twice.'
+    );
+
+    global $wpdb;
+    // Model a language or visibility plugin altering a native SQL filter without requiring that plugin.
+    $hideDrafts = static fn(string $where): string => $where . " AND {$wpdb->posts}.post_status <> 'draft'";
+    add_filter('posts_where', $hideDrafts);
+    try {
+        $filtered = $dispatch($view + ['s' => 'cofAsyncDraft']);
+    } finally {
+        remove_filter('posts_where', $hideDrafts);
+    }
+    $assert(
+        $filtered->get_status() === 200
+        && !str_contains($filtered->get_data()['html'] ?? '', '>cofAsyncDraft</code>'),
+        'A filtered SQL context excludes hidden posts even after an unrestricted view warmed the cache.'
+    );
     $html = $response->get_data()['html'] ?? '';
     $assert(
         $response->get_status() === 200 && str_contains($html, 'cofAsyncTestLayout'),
@@ -416,6 +462,15 @@ try {
             str_contains($duplicatePage, '<h1 class="wp-heading-inline">Async fixture layout</h1>'),
             'An unused duplicate cannot override the used component label.'
         );
+        update_post_meta($escapedPostId, 'cofAsyncUnused', ['cofAsyncTestLayout']);
+        $filteredDetail = $renderPage($view + ['layoutName' => 'cofAsyncTestLayout', 'postType' => 'page']);
+        $anyDetail = $renderPage($view + ['layoutName' => 'cofAsyncTestLayout']);
+        $assert(
+            str_contains($filteredDetail, '<h1 class="wp-heading-inline">Async fixture layout</h1>')
+            && str_contains($anyDetail, '<h1 class="wp-heading-inline">Unused duplicate label</h1>'),
+            'The detail heading uses the last matching registration within the selected post-type scope.'
+        );
+        delete_post_meta($escapedPostId, 'cofAsyncUnused');
         $groups['cofAsyncTestComponents'] = [];
         $fieldGroupsProperty->setValue($catalog, $groups);
         $assert(
