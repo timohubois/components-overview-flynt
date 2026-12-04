@@ -29,15 +29,8 @@ Language filtering has been tested with WPML, including individual languages and
 
 ## Development
 
-Use PHP 8.3 for development and CI, matching the plugin's minimum supported version. Composer development dependencies are not included in the release.
-
-Admin JavaScript is an unbundled native ES module loaded through WordPress's Script Modules API. It imports `@wordpress/a11y` and reads configuration from WordPress's module-data JSON, without a global configuration object. JavaScript and CSS are enqueued only on the plugin's admin screens, with file modification times for cache busting. No JavaScript build step is required.
-
-After installation, ensure `php --version` reports PHP 8.3 and Composer uses that PHP installation, then run:
-
 ```sh
 composer install
-composer check-platform-reqs
 composer php:lint
 ```
 
@@ -49,7 +42,7 @@ With the plugin, Flynt and ACF active in a **disposable local** WordPress instal
 wp --path=/path/to/disposable-wordpress eval-file tests/rest-api.php
 ```
 
-The checks create and remove temporary content and a subscriber, and invalidate the layout cache. They cover cold and cached overview rendering, batched lookups, search, separate cache entries for filtered views, field-group ownership, duplicate names and labels, admin post-status visibility, pagination, permissions, nonces and request-context cleanup.
+The checks create and remove temporary content and a subscriber, and clear the layout cache.
 
 ## License
 
